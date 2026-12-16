@@ -25,7 +25,7 @@ bundled-sqlite = ["rusqlite/bundled"]
 
 [dependencies]
 serde = { version = "=1.0.229", features = ["derive"] }
-serde_json = "=1.0.154"
+serde_json = "=1.0.157"
 indexmap = { version = "=2.14.2", features = ["serde"] }
 rusqlite = { version = "=0.41.1", features = ["blob"] }
 blake3 = "=1.8.5"
