@@ -98,24 +98,44 @@ pub fn discover(
     kind: DavKind,
     user_url: &str,
 ) -> Result<Discovery, DiscoveryError> {
-    if let Some(disc) = try_treat_url_as_home_or_collection(client, kind, user_url)? {
+    if let Some(disc) = answered(
+        client,
+        try_treat_url_as_home_or_collection(client, kind, user_url),
+    )? {
         return Ok(disc);
     }
-    if let Some(disc) = try_via_principal(client, kind, user_url)? {
+    if let Some(disc) = answered(client, try_via_principal(client, kind, user_url))? {
         return Ok(disc);
     }
     if let Some(well_known) = kind.well_known_uri() {
         let absolute = absolute_url(user_url, &Href::from_normalised(well_known.to_owned()))?;
-        if let Some(disc) = try_via_principal(client, kind, &absolute)? {
+        if let Some(disc) = answered(client, try_via_principal(client, kind, &absolute))? {
             return Ok(disc);
         }
-        if let Some(disc) = try_treat_url_as_home_or_collection(client, kind, &absolute)? {
+        if let Some(disc) = answered(
+            client,
+            try_treat_url_as_home_or_collection(client, kind, &absolute),
+        )? {
             return Ok(disc);
         }
     }
     Err(DiscoveryError::NotFound {
         url: user_url.to_owned(),
     })
+}
+
+/// An attempt that ended because the relay had no answer says nothing about the address tried.
+fn answered(
+    client: &DavClient,
+    attempt: Result<Option<Discovery>, DiscoveryError>,
+) -> Result<Option<Discovery>, DiscoveryError> {
+    let found = attempt?;
+    if client.relay_failed() {
+        return Err(DiscoveryError::Transport(JmapError::RetriesExhausted(
+            "the relay did not reach the source".into(),
+        )));
+    }
+    Ok(found)
 }
 
 fn try_treat_url_as_home_or_collection(

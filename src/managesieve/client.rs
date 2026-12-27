@@ -32,6 +32,7 @@ pub struct SieveClient {
     pub capabilities: Capabilities,
     closed: bool,
     fresh_post_auth_caps: bool,
+    preauthenticated: bool,
     logger: Logger,
 }
 
@@ -44,11 +45,16 @@ impl SieveClient {
         allow_cleartext: bool,
         logger: Logger,
     ) -> Result<SieveClient, SieveError> {
-        let stream: Box<dyn ImapStream> = match mode {
-            ConnectMode::ImplicitTls => connector
+        let relayed = connector
+            .connect_relayed()
+            .map_err(|e| SieveError::Io(std::io::Error::other(e.to_string())))?;
+        let preauthenticated = relayed.is_some();
+        let stream: Box<dyn ImapStream> = match (relayed, mode) {
+            (Some(stream), _) => stream,
+            (None, ConnectMode::ImplicitTls) => connector
                 .connect_tls(host, port)
                 .map_err(|e| SieveError::Tls(e.to_string()))?,
-            ConnectMode::Plain | ConnectMode::StartTls => connector
+            (None, ConnectMode::Plain | ConnectMode::StartTls) => connector
                 .connect_plain(host, port)
                 .map_err(|e| SieveError::Io(std::io::Error::other(e.to_string())))?,
         };
@@ -57,11 +63,12 @@ impl SieveClient {
             host: host.to_owned(),
             capabilities: Capabilities::default(),
             closed: false,
-            fresh_post_auth_caps: false,
+            fresh_post_auth_caps: preauthenticated,
+            preauthenticated,
             logger,
         };
         client.read_initial_capabilities()?;
-        if matches!(mode, ConnectMode::StartTls) {
+        if !preauthenticated && matches!(mode, ConnectMode::StartTls) {
             if client.capabilities.starttls {
                 client.start_tls(connector)?;
                 client.read_initial_capabilities()?;
@@ -78,6 +85,11 @@ impl SieveClient {
 
     pub fn capabilities(&self) -> &Capabilities {
         &self.capabilities
+    }
+
+    /// Signed in by the relay the connection runs through; there is nothing to authenticate.
+    pub fn is_preauthenticated(&self) -> bool {
+        self.preauthenticated
     }
 
     pub fn is_closed(&self) -> bool {
@@ -319,6 +331,7 @@ impl SieveClient {
             capabilities: Capabilities::default(),
             closed: false,
             fresh_post_auth_caps: false,
+            preauthenticated: false,
             logger: Logger::from_flags(true, 0),
         }
     }

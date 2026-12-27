@@ -44,6 +44,22 @@ pub fn run(common: CommonConfig, config: EwsImportConfig) -> Result<Summary, Err
     let logger = common.logger;
     let mut conn = db::init::open(&common.archive)?;
 
+    let relay = match &config.auth {
+        _ if common.relay.is_none() => None,
+        _ if config.url.is_none() => {
+            return Err(Error::Usage(
+                "--relay needs the EWS address (--url); autodiscovery does not use the relay"
+                    .to_owned(),
+            ));
+        }
+        EwsAuth::Basic { password, .. } => common.relay_with(password)?,
+        EwsAuth::Bearer { token } => common.relay_with(token)?,
+        EwsAuth::OAuth(_) => {
+            return Err(Error::Usage(
+                "--relay needs the relay's credential, not an OAuth sign-in".to_owned(),
+            ));
+        }
+    };
     let (auth, acquired) = resolve_auth(&config.auth, common.allow_invalid_certs)?;
     let discovery = run_autodiscover(&config, &acquired, common.allow_invalid_certs)?;
     if logger.enabled(LEVEL_PROGRESS) {
@@ -73,10 +89,11 @@ pub fn run(common: CommonConfig, config: EwsImportConfig) -> Result<Summary, Err
         )));
     }
 
-    let client = EwsClient::new(
+    let client = EwsClient::with_relay(
         auth,
         RetryPolicy::new(common.max_retries),
         common.allow_invalid_certs,
+        relay,
     );
     client.set_logger(logger);
     if matches!(config.mailbox_kind, MailboxKind::PublicFolders) {

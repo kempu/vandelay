@@ -14,8 +14,10 @@ use rustls::{ClientConfig, ClientConnection, StreamOwned};
 use rustls_platform_verifier::BuilderVerifierExt;
 
 use super::error::ImapError;
+use crate::relay::Relay;
 
 const DEFAULT_TIMEOUT: Duration = Duration::from_secs(60);
+const MAX_UPGRADE_HEAD: usize = 16 * 1024;
 
 pub trait ImapStream: Read + Write + Send {
     fn upgrade_tls(
@@ -29,11 +31,16 @@ pub trait ImapStream: Read + Write + Send {
 
 pub struct Connector {
     config: Arc<ClientConfig>,
+    relay: Option<(Relay, String)>,
 }
 
 impl Connector {
     pub fn new(allow_invalid_certs: bool) -> Result<Self, ImapError> {
-        let provider = Arc::new(rustls::crypto::aws_lc_rs::default_provider());
+        Self::build(allow_invalid_certs, false)
+    }
+
+    fn build(allow_invalid_certs: bool, relayed: bool) -> Result<Self, ImapError> {
+        let provider = Arc::new(crate::relay::crypto_provider(relayed));
         let builder = ClientConfig::builder_with_provider(provider)
             .with_safe_default_protocol_versions()
             .map_err(|e| ImapError::Tls(format!("rustls protocol versions: {e}")))?;
@@ -50,7 +57,45 @@ impl Connector {
         };
         Ok(Connector {
             config: Arc::new(config),
+            relay: None,
         })
+    }
+
+    /// Reach `target` (the source's own address) through a relay that signs in there itself.
+    pub fn via(self, relay: Option<Relay>, target: &str) -> Result<Self, ImapError> {
+        let Some(relay) = relay else {
+            return Ok(self);
+        };
+        Ok(Connector {
+            relay: Some((relay, target.to_owned())),
+            ..Self::build(false, true)?
+        })
+    }
+
+    /// The source's byte stream through the relay, already signed in. None without a relay.
+    pub fn connect_relayed(&self) -> Result<Option<Box<dyn ImapStream>>, ImapError> {
+        let Some((relay, target)) = &self.relay else {
+            return Ok(None);
+        };
+        let url = relay.url();
+        let host = url.host_str().unwrap_or_default();
+        let port = url.port_or_known_default().unwrap_or(443);
+        let mut stream = if url.scheme() == "https" {
+            self.connect_tls(host, port)?
+        } else {
+            self.connect_plain(host, port)?
+        };
+        stream.write_all(&relay.upgrade_request(target))?;
+        stream.flush()?;
+        match read_upgrade_status(&mut stream)? {
+            101 => Ok(Some(stream)),
+            status @ (401 | 403) => Err(ImapError::AuthFailed(format!(
+                "the relay refused the connection (http {status})"
+            ))),
+            status => Err(ImapError::Io(io::Error::other(format!(
+                "the relay did not open the connection (http {status})"
+            )))),
+        }
     }
 
     pub fn connect_plain(&self, host: &str, port: u16) -> Result<Box<dyn ImapStream>, ImapError> {
@@ -72,6 +117,25 @@ impl Connector {
             inner: StreamOwned::new(conn, tcp),
         }))
     }
+}
+
+/// Read an HTTP response head byte by byte, so nothing of the stream behind it is consumed.
+fn read_upgrade_status(stream: &mut dyn Read) -> Result<u16, ImapError> {
+    let mut head: Vec<u8> = Vec::new();
+    let mut byte = [0u8; 1];
+    while !head.ends_with(b"\r\n\r\n") {
+        if head.len() >= MAX_UPGRADE_HEAD {
+            return Err(ImapError::Protocol("the relay's answer is too long".into()));
+        }
+        stream.read_exact(&mut byte)?;
+        head.push(byte[0]);
+    }
+    std::str::from_utf8(&head)
+        .ok()
+        .and_then(|text| text.strip_prefix("HTTP/1.1 "))
+        .and_then(|rest| rest.get(..3))
+        .and_then(|code| code.parse().ok())
+        .ok_or_else(|| ImapError::Protocol("the relay did not answer with HTTP/1.1".into()))
 }
 
 fn tcp_connect(host: &str, port: u16) -> Result<TcpStream, ImapError> {

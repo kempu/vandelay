@@ -63,6 +63,13 @@ impl DavAuth {
         }
     }
 
+    fn secret(&self) -> &str {
+        match self {
+            DavAuth::Basic { password, .. } => password,
+            DavAuth::Bearer { token } => token,
+        }
+    }
+
     pub fn username(&self) -> String {
         match self {
             DavAuth::Basic { user, .. } => user.clone(),
@@ -88,10 +95,12 @@ pub fn run(common: CommonConfig, config: DavImportConfig) -> Result<Summary, Err
 
     let mut conn = db::init::open(&common.archive)?;
 
-    let client = DavClient::new(
+    let relay = common.relay_with(config.auth.secret())?;
+    let client = DavClient::with_relay(
         config.auth.to_jmap_auth(),
         RetryPolicy::new(common.max_retries),
         common.allow_invalid_certs,
+        relay,
     );
     client.set_logger(logger);
 

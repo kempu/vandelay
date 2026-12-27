@@ -41,6 +41,7 @@ pub(crate) fn table_name(ty: ObjectType) -> &'static str {
 use crate::jmap::account::AccountSelector;
 use crate::jmap::http::{Auth, HttpClient, RetryPolicy};
 use crate::logging::Logger;
+use crate::relay::Relay;
 use crate::types::ObjectType;
 
 pub struct CommonConfig {
@@ -50,6 +51,18 @@ pub struct CommonConfig {
     pub max_retries: u32,
     pub allow_invalid_certs: bool,
     pub logger: Logger,
+    /// Read the source through this relay; the source secret is then the relay's credential.
+    pub relay: Option<String>,
+}
+
+impl CommonConfig {
+    /// The relay to read the source through, if one was asked for, with its credential.
+    pub fn relay_with(&self, credential: &str) -> Result<Option<Relay>, Error> {
+        self.relay
+            .as_deref()
+            .map(|url| Relay::new(url, credential))
+            .transpose()
+    }
 }
 
 pub struct ConnectConfig {

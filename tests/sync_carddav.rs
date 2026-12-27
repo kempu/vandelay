@@ -44,6 +44,7 @@ fn common(archive: &Path) -> CommonConfig {
         max_retries: 5,
         allow_invalid_certs: true,
         logger: Logger::from_flags(false, 0),
+        relay: None,
     }
 }
 

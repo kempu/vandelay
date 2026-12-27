@@ -263,6 +263,19 @@ vandelay import exchange-graph \
 
 Imports a mailbox from Exchange Online via Microsoft Graph. Without `--access-token`, the interactive device-code flow is used. `public-folders` is rejected here (use `exchange-ews` instead).
 
+#### Through a relay
+
+```
+VANDELAY_GRAPH_TOKEN=<relay credential> vandelay import exchange-graph \
+    --access-token --user alex@example.com --relay https://relay.example.com/source archive.sqlite
+```
+
+`--relay <URL>` reads the source through a relay that holds the source credential and decides, request by request, what this process may read. The credential vandelay is given is then the relay's own. The archive still records the real source address, so relayed and direct runs of one account share an archive. Available for `imap`, `managesieve`, `caldav`, `carddav`, `webdav`, `exchange-ews` (needs `--url`) and `exchange-graph` (needs `--access-token`).
+
+- The connection to the relay is TLS 1.3 with ML-KEM-1024 (`SecP384r1MLKEM1024` or `MLKEM1024`) and a verified certificate, whatever `--allow-invalid-certs` says about the source. Plain `http://` is accepted on the loopback address only.
+- HTTP sources: every request goes to the relay URL with the source address in `X-Relay-Url` and `Authorization: Bearer <relay credential>`. The answer carries the source's status in `X-Relay-Upstream-Status`, and its body ends with the mark named in `X-Relay-End` (at least 16 bytes). An answer without them did not come from the source and is retried; 401 and 403 end the import.
+- IMAP and ManageSieve: the relay URL is requested with `Upgrade: relay-tunnel`. After `101` the relay passes on a connection that is already signed in: IMAP starts with `* PREAUTH`, ManageSieve with the server's capabilities.
+
 ### Export
 
 ```

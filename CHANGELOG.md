@@ -2,6 +2,15 @@
 
 All notable changes to this project will be documented in this file. This project adheres to [Semantic Versioning](http://semver.org/).
 
+## [1.0.7-mp.6] - 2026-12-27
+
+### Added
+- import: `--relay <URL>` reads an IMAP, ManageSieve, CalDAV, CardDAV, WebDAV, Exchange (EWS) or
+  Microsoft Graph source through a relay that holds the source credential (Patch 9). The archive
+  keeps the real source address, so relayed and direct runs share it. An answer that did not come
+  from the source, or that was cut short, is retried and never stored or read as "item gone";
+  redirects are not followed past the relay.
+
 ## [1.0.7-mp.4] - 2026-08-04
 
 MailPortal patched build (fork `kempu/vandelay`). Carries the mp.1–mp.3 patches below plus

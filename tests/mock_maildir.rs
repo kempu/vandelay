@@ -36,6 +36,7 @@ fn common(archive: &Path) -> CommonConfig {
         max_retries: 1,
         allow_invalid_certs: false,
         logger: Logger::from_flags(true, 0),
+        relay: None,
     }
 }
 

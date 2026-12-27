@@ -71,11 +71,17 @@ pub fn run(common: CommonConfig, config: GraphImportConfig) -> Result<Summary, E
     let logger = common.logger;
     let mut conn = db::init::open(&common.archive)?;
 
+    if common.relay.is_some() && !matches!(config.auth, GraphAuth::PreAcquired { .. }) {
+        return Err(Error::Usage(
+            "--relay needs the relay's credential as --access-token".to_owned(),
+        ));
+    }
     let acquired = acquire_with_flow(&config.auth, common.allow_invalid_certs)?;
-    let client = GraphClient::new(
+    let client = GraphClient::with_relay(
         acquired.access_token.clone(),
         RetryPolicy::new(common.max_retries),
         common.allow_invalid_certs,
+        common.relay_with(&acquired.access_token)?,
     );
     client.set_logger(logger);
 

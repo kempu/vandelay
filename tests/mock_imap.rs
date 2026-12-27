@@ -150,6 +150,7 @@ fn run_import(
         max_retries: 1,
         allow_invalid_certs: false,
         logger: Logger::from_flags(true, 0),
+        relay: None,
     };
     let mut config = ImapImportConfig {
         url: server.url(),

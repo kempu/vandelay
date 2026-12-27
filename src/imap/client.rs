@@ -24,6 +24,7 @@ pub struct ImapClient {
     pub host: String,
     closed: bool,
     utf8_accept: bool,
+    preauthenticated: bool,
     logger: Logger,
 }
 
@@ -49,9 +50,14 @@ impl ImapClient {
         mode: ConnectMode,
         logger: Logger,
     ) -> Result<ImapClient, ImapError> {
-        let stream: Box<dyn ImapStream> = match mode {
-            ConnectMode::ImplicitTls => connector.connect_tls(host, port)?,
-            ConnectMode::Plain | ConnectMode::StartTls => connector.connect_plain(host, port)?,
+        let relayed = connector.connect_relayed()?;
+        let preauthenticated = relayed.is_some();
+        let stream: Box<dyn ImapStream> = match (relayed, mode) {
+            (Some(stream), _) => stream,
+            (None, ConnectMode::ImplicitTls) => connector.connect_tls(host, port)?,
+            (None, ConnectMode::Plain | ConnectMode::StartTls) => {
+                connector.connect_plain(host, port)?
+            }
         };
         let mut client = ImapClient {
             reader: BufReader::new(stream),
@@ -60,11 +66,17 @@ impl ImapClient {
             host: host.to_owned(),
             closed: false,
             utf8_accept: false,
+            preauthenticated,
             logger,
         };
-        client.read_greeting()?;
+        let greeting = client.read_greeting()?;
+        if preauthenticated && greeting.status != Status::PreAuth {
+            return Err(ImapError::Protocol(
+                "the relay did not sign in at the source".into(),
+            ));
+        }
         client.send_capability()?;
-        if matches!(mode, ConnectMode::StartTls) {
+        if !preauthenticated && matches!(mode, ConnectMode::StartTls) {
             if !client.has_capability("STARTTLS") {
                 return Err(ImapError::Unsupported(
                     "server does not advertise STARTTLS but cleartext credentials are forbidden"
@@ -75,6 +87,11 @@ impl ImapClient {
             client.send_capability()?;
         }
         Ok(client)
+    }
+
+    /// Signed in by the relay the connection runs through; there is nothing to authenticate.
+    pub fn is_preauthenticated(&self) -> bool {
+        self.preauthenticated
     }
 
     pub fn has_capability(&self, name: &str) -> bool {
@@ -598,6 +615,7 @@ mod tests {
             host: "test.example".to_owned(),
             closed: false,
             utf8_accept: false,
+            preauthenticated: false,
             logger: Logger::from_flags(true, 0),
         }
     }
