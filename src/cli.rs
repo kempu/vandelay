@@ -126,6 +126,19 @@ struct GlobalArgs {
 }
 
 #[derive(Args)]
+struct RelayArgs {
+    #[arg(
+        long,
+        value_name = "URL",
+        help = "Read the source through a relay that holds the source credential",
+        long_help = "Read the source through a relay that holds the source credential.\n  \
+            The password or token given is then the relay's, and is sent to the relay only.\n  \
+            The archive still records the source's own address."
+    )]
+    relay: Option<String>,
+}
+
+#[derive(Args)]
 #[command(group(clap::ArgGroup::new("auth").required(true).args(["auth_basic", "auth_bearer"])))]
 #[command(group(clap::ArgGroup::new("account").required(true).args(["account_id", "account_name"])))]
 struct JmapImportArgs {
@@ -285,6 +298,9 @@ struct ImapImportArgs {
         help = "Permit importing when the archive records a different IMAP source"
     )]
     allow_source_change: bool,
+
+    #[command(flatten)]
+    relay: RelayArgs,
 
     #[command(flatten)]
     global: GlobalArgs,
@@ -453,6 +469,9 @@ pub struct ManageSieveImportArgs {
     allow_source_change: bool,
 
     #[command(flatten)]
+    relay: RelayArgs,
+
+    #[command(flatten)]
     global: GlobalArgs,
 
     #[arg(
@@ -512,6 +531,9 @@ pub struct DavImportArgs {
     allow_source_change: bool,
 
     #[command(flatten)]
+    relay: RelayArgs,
+
+    #[command(flatten)]
     global: GlobalArgs,
 
     #[arg(
@@ -547,7 +569,7 @@ fn resolve_import(source: Source) -> Result<Action, Error> {
 }
 
 fn resolve_managesieve_import(args: ManageSieveImportArgs) -> Result<Action, Error> {
-    let common = common_config(&args.global, args.archive);
+    let common = common_config(&args.global, Some(&args.relay), args.archive);
     let auth = resolve_managesieve_auth(
         args.auth_basic.as_deref(),
         args.auth_password.as_deref(),
@@ -653,7 +675,7 @@ pub struct MaildirImportArgs {
 }
 
 fn resolve_maildir_import(args: MaildirImportArgs) -> Result<Action, Error> {
-    let common = common_config(&args.global, args.archive);
+    let common = common_config(&args.global, None, args.archive);
     if !args.folder.is_empty() && (!args.include.is_empty() || !args.exclude.is_empty()) {
         return Err(Error::Usage(
             "--folder is mutually exclusive with --include/--exclude".to_owned(),
@@ -703,7 +725,7 @@ pub struct TakeoutImportArgs {
 }
 
 fn resolve_takeout_import(args: TakeoutImportArgs) -> Result<Action, Error> {
-    let common = common_config(&args.global, args.archive);
+    let common = common_config(&args.global, None, args.archive);
     Ok(Action::ImportTakeout(
         common,
         TakeoutImportConfig {
@@ -715,7 +737,7 @@ fn resolve_takeout_import(args: TakeoutImportArgs) -> Result<Action, Error> {
 }
 
 fn resolve_dav_import(args: DavImportArgs, kind: DavKindArg) -> Result<Action, Error> {
-    let common = common_config(&args.global, args.archive);
+    let common = common_config(&args.global, Some(&args.relay), args.archive);
     let auth = resolve_dav_auth(
         args.auth_basic.as_deref(),
         args.auth_password.as_deref(),
@@ -762,7 +784,7 @@ fn resolve_dav_auth(
 }
 
 fn resolve_jmap_import(args: JmapImportArgs) -> Result<Action, Error> {
-    let common = common_config(&args.global, args.archive);
+    let common = common_config(&args.global, None, args.archive);
     let auth = resolve_auth(
         args.auth_basic.as_deref(),
         args.auth_password.as_deref(),
@@ -786,7 +808,7 @@ fn resolve_jmap_import(args: JmapImportArgs) -> Result<Action, Error> {
 }
 
 fn resolve_imap_import(args: ImapImportArgs) -> Result<Action, Error> {
-    let common = common_config(&args.global, args.archive);
+    let common = common_config(&args.global, Some(&args.relay), args.archive);
     let auth = resolve_imap_auth(
         args.auth_basic.as_deref(),
         args.auth_password.as_deref(),
@@ -867,7 +889,7 @@ fn resolve_imap_auth(
 }
 
 fn resolve_export(args: ExportArgs) -> Result<Action, Error> {
-    let common = common_config(&args.global, args.archive);
+    let common = common_config(&args.global, None, args.archive);
     let auth = resolve_auth(
         args.auth_basic.as_deref(),
         args.auth_password.as_deref(),
@@ -1021,6 +1043,9 @@ pub struct ExchangeEwsImportArgs {
     allow_source_change: bool,
 
     #[command(flatten)]
+    relay: RelayArgs,
+
+    #[command(flatten)]
     global: GlobalArgs,
 
     #[arg(
@@ -1032,7 +1057,7 @@ pub struct ExchangeEwsImportArgs {
 
 fn resolve_exchange_ews_import(args: ExchangeEwsImportArgs) -> Result<Action, Error> {
     let archive = args.archive.clone();
-    let common = common_config(&args.global, archive);
+    let common = common_config(&args.global, Some(&args.relay), archive);
     let mailbox_kind = match args.mailbox_kind.as_str() {
         "primary" => MailboxKind::Primary,
         "archive" => MailboxKind::Archive,
@@ -1218,6 +1243,9 @@ pub struct ExchangeGraphImportArgs {
     allow_source_change: bool,
 
     #[command(flatten)]
+    relay: RelayArgs,
+
+    #[command(flatten)]
     global: GlobalArgs,
 
     #[arg(
@@ -1236,7 +1264,7 @@ fn parse_event_body_format(s: &str) -> Result<EventBodyFormat, String> {
 }
 
 fn resolve_exchange_graph_import(args: ExchangeGraphImportArgs) -> Result<Action, Error> {
-    let common = common_config(&args.global, args.archive.clone());
+    let common = common_config(&args.global, Some(&args.relay), args.archive.clone());
     let mailbox_kind = args.mailbox_kind;
     let event_body_format = args.event_body_format;
     // A token FILE (flag or $VANDELAY_GRAPH_TOKEN_FILE) enables the refreshable flow.
@@ -1312,7 +1340,7 @@ fn resolve_graph_auth(
     })
 }
 
-fn common_config(global: &GlobalArgs, archive: PathBuf) -> CommonConfig {
+fn common_config(global: &GlobalArgs, relay: Option<&RelayArgs>, archive: PathBuf) -> CommonConfig {
     let threads = global
         .threads
         .filter(|n| *n > 0)
@@ -1325,6 +1353,7 @@ fn common_config(global: &GlobalArgs, archive: PathBuf) -> CommonConfig {
         max_retries: global.max_retries,
         allow_invalid_certs: global.allow_invalid_certs,
         logger: Logger::from_flags(global.quiet, global.verbose),
+        relay: relay.and_then(|r| r.relay.clone()),
     }
 }
 

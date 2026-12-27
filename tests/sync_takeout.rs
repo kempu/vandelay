@@ -25,6 +25,7 @@ fn common_for(archive: &Path) -> CommonConfig {
         max_retries: 0,
         allow_invalid_certs: false,
         logger: Logger::from_flags(true, 0),
+        relay: None,
     }
 }
 

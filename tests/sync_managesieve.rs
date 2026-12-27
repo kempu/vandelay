@@ -53,6 +53,7 @@ fn common(archive: &Path) -> CommonConfig {
         max_retries: 3,
         allow_invalid_certs: true,
         logger: Logger::from_flags(false, 0),
+        relay: None,
     }
 }
 
@@ -236,6 +237,7 @@ fn managesieve_and_jmap_imports_share_blob_bytes() {
         max_retries: 5,
         allow_invalid_certs: true,
         logger: Logger::from_flags(false, 0),
+        relay: None,
     };
     sync::import_jmap::run(jmap_common, jmap_cfg).expect("jmap import");
 
@@ -381,6 +383,7 @@ fn managesieve_round_trip_via_jmap_export_converges() {
         max_retries: 5,
         allow_invalid_certs: true,
         logger: Logger::from_flags(false, 0),
+        relay: None,
     };
     let export_cfg = vandelay::sync::ExportConfig {
         connect: ConnectConfig {
@@ -415,6 +418,7 @@ fn managesieve_round_trip_via_jmap_export_converges() {
         max_retries: 5,
         allow_invalid_certs: true,
         logger: Logger::from_flags(false, 0),
+        relay: None,
     };
     let export_cfg2 = vandelay::sync::ExportConfig {
         connect: ConnectConfig {

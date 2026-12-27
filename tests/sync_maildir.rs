@@ -47,6 +47,7 @@ fn common(archive: &Path) -> CommonConfig {
         max_retries: 1,
         allow_invalid_certs: true,
         logger: Logger::from_flags(true, 0),
+        relay: None,
     }
 }
 
@@ -563,6 +564,7 @@ fn maildir_and_jmap_imports_share_blob_bytes() {
         max_retries: 5,
         allow_invalid_certs: true,
         logger: Logger::from_flags(false, 0),
+        relay: None,
     };
     sync::import_jmap::run(jmap_common, jmap_cfg).expect("jmap import");
 
@@ -639,6 +641,7 @@ fn maildir_message_count_matches_jmap_for_same_corpus() {
         max_retries: 5,
         allow_invalid_certs: true,
         logger: Logger::from_flags(false, 0),
+        relay: None,
     };
     sync::import_jmap::run(jmap_common, jmap_cfg).expect("jmap import");
 

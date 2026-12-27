@@ -23,6 +23,7 @@ use crate::exchange_ews::types::ServerVersion;
 use crate::jmap::http::{Auth, RetryPolicy, retry_after_header};
 use crate::jmap::retry::{self, Disposition, RateLimitState};
 use crate::logging::{HttpCall, LEVEL_BODIES, LEVEL_DEFAULT, LEVEL_PROGRESS, Logger};
+use crate::relay::Relay;
 
 const MAX_BODY: u64 = 2 * 1024 * 1024 * 1024;
 const LONG_RETRY_THRESHOLD: Duration = Duration::from_secs(10);
@@ -56,16 +57,30 @@ pub struct SoapResponse {
 
 impl EwsClient {
     pub fn new(auth: Auth, retry: RetryPolicy, allow_invalid_certs: bool) -> EwsClient {
-        let config: Config = Config::builder()
+        EwsClient::with_relay(auth, retry, allow_invalid_certs, None)
+    }
+
+    pub fn with_relay(
+        auth: Auth,
+        retry: RetryPolicy,
+        allow_invalid_certs: bool,
+        relay: Option<Relay>,
+    ) -> EwsClient {
+        let relayed = relay.is_some();
+        let mut builder = Config::builder();
+        if let Some(relay) = relay {
+            builder = builder.max_redirects(0).middleware(relay);
+        }
+        let config: Config = builder
             .http_status_as_error(false)
             .redirect_auth_headers(RedirectAuthHeaders::SameHost)
             .tls_config(
                 TlsConfig::builder()
                     .unversioned_rustls_crypto_provider(std::sync::Arc::new(
-                        rustls::crypto::aws_lc_rs::default_provider(),
+                        crate::relay::crypto_provider(relayed),
                     ))
                     .root_certs(RootCerts::PlatformVerifier)
-                    .disable_verification(allow_invalid_certs)
+                    .disable_verification(allow_invalid_certs && !relayed)
                     .build(),
             )
             .build();

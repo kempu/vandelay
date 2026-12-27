@@ -39,6 +39,15 @@ pub enum ManageSieveAuth {
     Bearer { user: String, token: String },
 }
 
+impl ManageSieveAuth {
+    fn secret(&self) -> &str {
+        match self {
+            ManageSieveAuth::Basic { password, .. } => password,
+            ManageSieveAuth::Bearer { token, .. } => token,
+        }
+    }
+}
+
 #[derive(Debug, Clone)]
 struct Endpoint {
     host: String,
@@ -114,8 +123,11 @@ pub fn run(common: CommonConfig, config: ManageSieveImportConfig) -> Result<Summ
         endpoint.port
     );
 
+    let relay = common.relay_with(config.auth.secret())?;
     let connector = Arc::new(
-        Connector::new(common.allow_invalid_certs).map_err(|e| Error::Connection(e.to_string()))?,
+        Connector::new(common.allow_invalid_certs)
+            .and_then(|c| c.via(relay, &session_url))
+            .map_err(|e| Error::Connection(e.to_string()))?,
     );
     let mode = if endpoint.implicit_tls {
         ConnectMode::ImplicitTls
@@ -432,6 +444,9 @@ enum SieveAuthError {
 }
 
 fn do_authenticate(client: &mut SieveClient, auth: &ManageSieveAuth) -> Result<(), SieveAuthError> {
+    if client.is_preauthenticated() {
+        return Ok(());
+    }
     match auth {
         ManageSieveAuth::Basic { user, password } => {
             let caps = client.capabilities().clone();

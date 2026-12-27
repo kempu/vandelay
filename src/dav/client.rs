@@ -21,6 +21,7 @@ use crate::jmap::error::JmapError;
 use crate::jmap::http::{Auth, RetryPolicy, retry_after_header};
 use crate::jmap::retry::{self, RateLimitState};
 use crate::logging::{HttpCall, LEVEL_BODIES, LEVEL_DEFAULT, LEVEL_PROGRESS, Logger};
+use crate::relay::Relay;
 
 const MAX_BODY: u64 = 512 * 1024 * 1024;
 const LONG_RETRY_THRESHOLD: Duration = Duration::from_secs(10);
@@ -54,6 +55,7 @@ struct Inner {
     retries_total: AtomicU64,
     retry_after_sleeps: AtomicU64,
     user_agent: String,
+    relay: Option<Relay>,
 }
 
 #[derive(Clone)]
@@ -63,7 +65,21 @@ pub struct DavClient {
 
 impl DavClient {
     pub fn new(auth: Auth, retry: RetryPolicy, allow_invalid_certs: bool) -> Self {
-        let config: Config = Config::builder()
+        DavClient::with_relay(auth, retry, allow_invalid_certs, None)
+    }
+
+    pub fn with_relay(
+        auth: Auth,
+        retry: RetryPolicy,
+        allow_invalid_certs: bool,
+        relay: Option<Relay>,
+    ) -> Self {
+        let relayed = relay.is_some();
+        let mut builder = Config::builder();
+        if let Some(relay) = relay.clone() {
+            builder = builder.middleware(relay);
+        }
+        let config: Config = builder
             .http_status_as_error(false)
             .allow_non_standard_methods(true)
             .max_redirects(0)
@@ -71,10 +87,10 @@ impl DavClient {
             .tls_config(
                 TlsConfig::builder()
                     .unversioned_rustls_crypto_provider(std::sync::Arc::new(
-                        rustls::crypto::aws_lc_rs::default_provider(),
+                        crate::relay::crypto_provider(relayed),
                     ))
                     .root_certs(RootCerts::PlatformVerifier)
-                    .disable_verification(allow_invalid_certs)
+                    .disable_verification(allow_invalid_certs && !relayed)
                     .build(),
             )
             .build();
@@ -88,8 +104,14 @@ impl DavClient {
                 retries_total: AtomicU64::new(0),
                 retry_after_sleeps: AtomicU64::new(0),
                 user_agent: format!("vandelay/{}", env!("CARGO_PKG_VERSION")),
+                relay,
             }),
         }
+    }
+
+    /// Whether the last request failed on the way to the source, at the relay in between.
+    pub fn relay_failed(&self) -> bool {
+        self.inner.relay.as_ref().is_some_and(Relay::failed)
     }
 
     pub fn set_logger(&self, logger: Logger) {

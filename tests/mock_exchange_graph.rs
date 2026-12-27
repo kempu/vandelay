@@ -592,6 +592,7 @@ fn integration_dry_run_against_mock_server_lists_three_surfaces() {
         max_retries: 0,
         allow_invalid_certs: false,
         logger: vandelay::logging::Logger::new(0),
+        relay: None,
     };
     let config = vandelay::sync::import_exchange_graph::GraphImportConfig {
         auth: vandelay::sync::import_exchange_graph::GraphAuth::PreAcquired {
@@ -704,6 +705,7 @@ fn integration_full_run_mail_only_imports_mime_via_value() {
         max_retries: 0,
         allow_invalid_certs: false,
         logger: vandelay::logging::Logger::new(0),
+        relay: None,
     };
     let config = vandelay::sync::import_exchange_graph::GraphImportConfig {
         auth: vandelay::sync::import_exchange_graph::GraphAuth::PreAcquired {
@@ -806,6 +808,7 @@ fn integration_duplicate_message_id_does_not_abort_run() {
         max_retries: 0,
         allow_invalid_certs: false,
         logger: vandelay::logging::Logger::new(0),
+        relay: None,
     };
     let config = vandelay::sync::import_exchange_graph::GraphImportConfig {
         auth: vandelay::sync::import_exchange_graph::GraphAuth::PreAcquired {
@@ -925,6 +928,7 @@ fn integration_full_run_is_convergent_on_second_invocation() {
         max_retries: 0,
         allow_invalid_certs: false,
         logger: vandelay::logging::Logger::new(0),
+        relay: None,
     };
 
     let first =
@@ -983,6 +987,7 @@ fn source_change_protection_refuses_a_different_account() {
         max_retries: 0,
         allow_invalid_certs: false,
         logger: vandelay::logging::Logger::new(0),
+        relay: None,
     };
     let config = vandelay::sync::import_exchange_graph::GraphImportConfig {
         auth: vandelay::sync::import_exchange_graph::GraphAuth::PreAcquired {
@@ -1038,6 +1043,7 @@ fn make_common(archive: std::path::PathBuf) -> vandelay::sync::CommonConfig {
         max_retries: 0,
         allow_invalid_certs: false,
         logger: vandelay::logging::Logger::new(0),
+        relay: None,
     }
 }
 
@@ -1463,6 +1469,7 @@ fn users_upn_routes_through_users_segment_not_me() {
         max_retries: 0,
         allow_invalid_certs: false,
         logger: vandelay::logging::Logger::new(0),
+        relay: None,
     };
     let summary = vandelay::sync::import_exchange_graph::run(
         common,
@@ -2125,6 +2132,7 @@ fn full_run_records_graph_id_in_sync_id_exchange_graph_with_padding() {
         max_retries: 0,
         allow_invalid_certs: false,
         logger: vandelay::logging::Logger::new(0),
+        relay: None,
     };
     let config = vandelay::sync::import_exchange_graph::GraphImportConfig {
         auth: vandelay::sync::import_exchange_graph::GraphAuth::PreAcquired {
@@ -2195,6 +2203,7 @@ fn archive_mailbox_kind_encodes_synthetic_suffix_in_account_id() {
         max_retries: 0,
         allow_invalid_certs: false,
         logger: vandelay::logging::Logger::new(0),
+        relay: None,
     };
     let config = vandelay::sync::import_exchange_graph::GraphImportConfig {
         auth: vandelay::sync::import_exchange_graph::GraphAuth::PreAcquired {
@@ -2260,6 +2269,7 @@ fn allow_source_change_permits_overwriting_a_different_account() {
         max_retries: 0,
         allow_invalid_certs: false,
         logger: vandelay::logging::Logger::new(0),
+        relay: None,
     };
     let config = vandelay::sync::import_exchange_graph::GraphImportConfig {
         auth: vandelay::sync::import_exchange_graph::GraphAuth::PreAcquired {
@@ -2341,6 +2351,7 @@ fn dry_run_makes_no_per_item_get_and_no_sqlite_writes() {
         max_retries: 0,
         allow_invalid_certs: false,
         logger: vandelay::logging::Logger::new(0),
+        relay: None,
     };
     let config = vandelay::sync::import_exchange_graph::GraphImportConfig {
         auth: vandelay::sync::import_exchange_graph::GraphAuth::PreAcquired {
@@ -2512,6 +2523,7 @@ fn folder_enumeration_failure_skips_vanished_deletion() {
         max_retries: 0,
         allow_invalid_certs: false,
         logger: vandelay::logging::Logger::new(0),
+        relay: None,
     };
     let config = vandelay::sync::import_exchange_graph::GraphImportConfig {
         auth: vandelay::sync::import_exchange_graph::GraphAuth::PreAcquired {

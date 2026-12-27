@@ -20,6 +20,7 @@ use crate::exchange_graph::retry::{HttpClass, classify_http_status, is_throttled
 use crate::jmap::http::{RetryPolicy, cross_host, retry_after_header};
 use crate::jmap::retry::{self, RateLimitState};
 use crate::logging::{HttpCall, LEVEL_BODIES, LEVEL_DEFAULT, LEVEL_PROGRESS, Logger};
+use crate::relay::Relay;
 
 const MAX_BODY: u64 = 256 * 1024 * 1024;
 const LONG_RETRY_THRESHOLD: Duration = Duration::from_secs(10);
@@ -67,6 +68,7 @@ struct Inner {
     retries_total: AtomicU64,
     retry_after_sleeps: AtomicU64,
     requests_total: AtomicU64,
+    relayed: bool,
     user_agent: String,
 }
 
@@ -87,16 +89,30 @@ enum Attempt {
 
 impl GraphClient {
     pub fn new(bearer: String, retry: RetryPolicy, allow_invalid_certs: bool) -> GraphClient {
-        let config: Config = Config::builder()
+        GraphClient::with_relay(bearer, retry, allow_invalid_certs, None)
+    }
+
+    pub fn with_relay(
+        bearer: String,
+        retry: RetryPolicy,
+        allow_invalid_certs: bool,
+        relay: Option<Relay>,
+    ) -> GraphClient {
+        let relayed = relay.is_some();
+        let mut builder = Config::builder();
+        if let Some(relay) = relay {
+            builder = builder.max_redirects(0).middleware(relay);
+        }
+        let config: Config = builder
             .http_status_as_error(false)
             .redirect_auth_headers(RedirectAuthHeaders::SameHost)
             .tls_config(
                 TlsConfig::builder()
                     .unversioned_rustls_crypto_provider(std::sync::Arc::new(
-                        rustls::crypto::aws_lc_rs::default_provider(),
+                        crate::relay::crypto_provider(relayed),
                     ))
                     .root_certs(RootCerts::PlatformVerifier)
-                    .disable_verification(allow_invalid_certs)
+                    .disable_verification(allow_invalid_certs && !relayed)
                     .build(),
             )
             .build();
@@ -110,6 +126,7 @@ impl GraphClient {
                 retries_total: AtomicU64::new(0),
                 retry_after_sleeps: AtomicU64::new(0),
                 requests_total: AtomicU64::new(0),
+                relayed,
                 user_agent: format!("vandelay/{}", env!("CARGO_PKG_VERSION")),
             }),
         }
@@ -340,7 +357,9 @@ impl GraphClient {
                     .map(str::to_owned);
                 match resp.body_mut().with_config().limit(MAX_BODY).read_to_vec() {
                     Ok(bytes) => {
-                        warn_on_redirect(&logger, method, url, &final_uri);
+                        if !self.inner.relayed {
+                            warn_on_redirect(&logger, method, url, &final_uri);
+                        }
                         logger.trace_http(&HttpCall {
                             proto: "Graph",
                             method,

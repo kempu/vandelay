@@ -50,6 +50,7 @@ fn common(archive: &Path) -> CommonConfig {
         max_retries: 3,
         allow_invalid_certs: true,
         logger: Logger::from_flags(false, 0),
+        relay: None,
     }
 }
 
@@ -224,6 +225,7 @@ fn imap_and_jmap_imports_share_blob_set() {
         max_retries: 5,
         allow_invalid_certs: true,
         logger: Logger::from_flags(false, 0),
+        relay: None,
     };
     sync::import_jmap::run(jmap_common, jmap_cfg).expect("jmap import");
 
@@ -344,6 +346,7 @@ fn imap_imported_archive_exports_via_jmap() {
         max_retries: 5,
         allow_invalid_certs: true,
         logger: Logger::from_flags(false, 0),
+        relay: None,
     };
     let export_cfg = ExportConfig {
         connect: ConnectConfig {
@@ -368,6 +371,7 @@ fn imap_imported_archive_exports_via_jmap() {
         max_retries: 5,
         allow_invalid_certs: true,
         logger: Logger::from_flags(false, 0),
+        relay: None,
     };
     let export_cfg2 = ExportConfig {
         connect: ConnectConfig {

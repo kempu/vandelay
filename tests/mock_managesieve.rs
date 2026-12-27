@@ -141,6 +141,7 @@ fn run_basic(
         max_retries: 1,
         allow_invalid_certs: false,
         logger: Logger::from_flags(true, 0),
+        relay: None,
     };
     let config = ManageSieveImportConfig {
         url: server.url(),
@@ -673,6 +674,7 @@ fn transient_no_on_getscript_retries_then_succeeds() {
         max_retries: 3,
         allow_invalid_certs: false,
         logger: Logger::from_flags(true, 0),
+        relay: None,
     };
     let config = ManageSieveImportConfig {
         url: server.url(),
@@ -727,6 +729,7 @@ fn bye_mid_listscripts_reconnects_and_succeeds() {
         max_retries: 3,
         allow_invalid_certs: false,
         logger: Logger::from_flags(true, 0),
+        relay: None,
     };
     let config = ManageSieveImportConfig {
         url: server.url(),
@@ -789,6 +792,7 @@ fn bye_mid_getscript_reconnects_and_completes_remaining_scripts() {
         max_retries: 3,
         allow_invalid_certs: false,
         logger: Logger::from_flags(true, 0),
+        relay: None,
     };
     let config = ManageSieveImportConfig {
         url: server.url(),
@@ -851,6 +855,7 @@ fn dry_run_does_not_mutate_archive() {
         max_retries: 1,
         allow_invalid_certs: false,
         logger: Logger::from_flags(true, 0),
+        relay: None,
     };
     let config = ManageSieveImportConfig {
         url: server.url(),
@@ -898,6 +903,7 @@ fn oauthbearer_authenticates_end_to_end_when_advertised() {
         max_retries: 1,
         allow_invalid_certs: false,
         logger: Logger::from_flags(true, 0),
+        relay: None,
     };
     let config = ManageSieveImportConfig {
         url: server.url(),
@@ -1010,6 +1016,7 @@ fn transient_no_exhausting_max_retries_skips_script_and_followup_picks_it_up() {
         max_retries: 2,
         allow_invalid_certs: false,
         logger: Logger::from_flags(true, 0),
+        relay: None,
     };
     let cfg = |url: String| ManageSieveImportConfig {
         url,

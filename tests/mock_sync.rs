@@ -142,6 +142,7 @@ fn export_email_already_exists_is_matched_not_failed() {
             max_retries: 1,
             allow_invalid_certs: false,
             logger: Logger::from_flags(true, 0),
+            relay: None,
         },
         ExportConfig {
             connect: ConnectConfig {
@@ -283,6 +284,7 @@ fn export_mailbox_name_collision_merges_without_create() {
             max_retries: 1,
             allow_invalid_certs: false,
             logger: Logger::from_flags(true, 0),
+            relay: None,
         },
         ExportConfig {
             connect: ConnectConfig {
@@ -441,6 +443,7 @@ fn export_mailbox_already_exists_maps_existing_id() {
             max_retries: 1,
             allow_invalid_certs: false,
             logger: Logger::from_flags(true, 0),
+            relay: None,
         },
         ExportConfig {
             connect: ConnectConfig {
@@ -598,6 +601,7 @@ fn email_export_sends_one_email_per_import_call() {
             max_retries: 0,
             allow_invalid_certs: false,
             logger: Logger::from_flags(true, 0),
+            relay: None,
         },
         ExportConfig {
             connect: ConnectConfig {
@@ -765,6 +769,7 @@ fn export_email_blob_not_found_reuploads_and_retries() {
             max_retries: 1,
             allow_invalid_certs: false,
             logger: Logger::from_flags(true, 0),
+            relay: None,
         },
         ExportConfig {
             connect: ConnectConfig {
@@ -862,6 +867,7 @@ fn common(archive: &Path) -> CommonConfig {
         max_retries: 1,
         allow_invalid_certs: false,
         logger: Logger::from_flags(true, 0),
+        relay: None,
     }
 }
 

@@ -1333,6 +1333,7 @@ fn dry_run_writes_nothing_but_emits_per_collection_counts() {
         max_retries: 0,
         allow_invalid_certs: true,
         logger: Logger::from_flags(true, 0),
+        relay: None,
     };
     let config = DavImportConfig {
         kind: DavKindArg::Caldav,
@@ -1487,6 +1488,7 @@ fn dav_source_change_protection_fires_across_users_on_same_root() {
         max_retries: 0,
         allow_invalid_certs: true,
         logger: Logger::from_flags(false, 0),
+        relay: None,
     };
     let config = |user: &str, pass: &str| DavImportConfig {
         kind: DavKindArg::Caldav,

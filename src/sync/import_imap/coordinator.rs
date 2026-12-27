@@ -198,6 +198,15 @@ pub enum ImapAuth {
     Bearer { user: String, token: String },
 }
 
+impl ImapAuth {
+    fn secret(&self) -> &str {
+        match self {
+            ImapAuth::Basic { password, .. } => password,
+            ImapAuth::Bearer { token, .. } => token,
+        }
+    }
+}
+
 pub fn run(common: CommonConfig, config: ImapImportConfig) -> Result<Summary, Error> {
     let logger = common.logger;
     let mut conn = db::init::open(&common.archive)?;
@@ -214,8 +223,11 @@ pub fn run(common: CommonConfig, config: ImapImportConfig) -> Result<Summary, Er
         endpoint.port
     );
 
+    let relay = common.relay_with(config.auth.secret())?;
     let connector = std::sync::Arc::new(
-        Connector::new(common.allow_invalid_certs).map_err(|e| Error::Connection(e.to_string()))?,
+        Connector::new(common.allow_invalid_certs)
+            .and_then(|c| c.via(relay, &session_url))
+            .map_err(|e| Error::Connection(e.to_string()))?,
     );
     let endpoint = std::sync::Arc::new(endpoint);
     let mode = if endpoint.implicit_tls {
@@ -471,6 +483,11 @@ pub(super) fn authenticate_client(client: &mut ImapClient, auth: &ImapAuth) -> R
 }
 
 fn authenticate(client: &mut ImapClient, auth: &ImapAuth) -> Result<String, Error> {
+    if client.is_preauthenticated() {
+        return Ok(match auth {
+            ImapAuth::Basic { user, .. } | ImapAuth::Bearer { user, .. } => user.clone(),
+        });
+    }
     match auth {
         ImapAuth::Basic { user, password } => {
             if client.has_capability("AUTH=PLAIN") {
