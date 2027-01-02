@@ -28,6 +28,7 @@ pub struct FetchJob {
     pub folder: String,
     pub uidvalidity: u32,
     pub uids: Vec<u32>,
+    pub labels: bool,
 }
 
 pub enum FetchEvent {
@@ -238,22 +239,21 @@ fn run_one_job(
     let set = command::format_uid_set(&job.uids, true);
     let folder = job.folder.clone();
     let uv = job.uidvalidity;
-    client.run_streamed(
-        &command::uid_fetch(
-            &set,
-            &["UID", "FLAGS", "INTERNALDATE", "RFC822.SIZE", "BODY.PEEK[]"],
-        ),
-        |u| {
-            if let Untagged::Fetch { .. } = &u
-                && let Some(attrs) = super::fetch::extract(&u)
-            {
-                let _ = event_tx.send(FetchEvent::Item {
-                    folder: folder.clone(),
-                    uidvalidity: uv,
-                    attrs,
-                });
-            }
-        },
-    )?;
+    let mut items = vec!["UID", "FLAGS", "INTERNALDATE", "RFC822.SIZE"];
+    if job.labels {
+        items.push(super::gmail::LABELS);
+    }
+    items.push("BODY.PEEK[]");
+    client.run_streamed(&command::uid_fetch(&set, &items), |u| {
+        if let Untagged::Fetch { .. } = &u
+            && let Some(attrs) = super::fetch::extract(&u)
+        {
+            let _ = event_tx.send(FetchEvent::Item {
+                folder: folder.clone(),
+                uidvalidity: uv,
+                attrs,
+            });
+        }
+    })?;
     Ok(())
 }

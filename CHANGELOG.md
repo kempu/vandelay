@@ -2,6 +2,13 @@
 
 All notable changes to this project will be documented in this file. This project adheres to [Semantic Versioning](http://semver.org/).
 
+## [1.0.7-mp.7] - 2027-01-02
+
+### Fixed
+- import imap: a Gmail message was archived, and so exported, once for every folder Gmail shows it
+  in. Without folder filters each message is now read once and filed by its labels (Patch 10).
+- import imap: folder names with non-ASCII letters were garbled on servers that send them as UTF-8.
+
 ## [1.0.7-mp.6] - 2026-12-27
 
 ### Added

@@ -36,6 +36,7 @@ use super::folders::{
     FolderFilters, ResolvedFolder, apply_filters, collect_from_list, sort_by_depth,
     vanished_depth_sort, vanished_folders,
 };
+use super::gmail;
 use super::internaldate::imap_internaldate_to_rfc3339;
 use super::keywords::translate_flags;
 use super::messages::{chunks, diff_uids, select_uids};
@@ -339,17 +340,29 @@ pub fn run(common: CommonConfig, config: ImapImportConfig) -> Result<Summary, Er
 
     let discovered = collect_from_list(&all_responses, client.utf8_accept())
         .map_err(|e| Error::Partial(format!("LIST parse: {e}")))?;
+    let read_labels = client.has_capability(gmail::CAPABILITY)
+        && config.include.is_empty()
+        && config.exclude.is_empty()
+        && config.exclude_special.is_empty()
+        && config.folder.is_empty()
+        && !config.subscribed_only;
     let filters = FolderFilters {
         include: config.include,
         exclude: config.exclude,
         exclude_special: config.exclude_special,
         explicit: config.folder,
         subscribed_only: config.subscribed_only,
-        automap_enabled: config.automap,
+        // Gmail marks its own folders; a label that happens to be called "Sent" is not one.
+        automap_enabled: config.automap && !read_labels,
         namespace_prefix,
     };
     let mut resolved = apply_filters(discovered, &filters);
     sort_by_depth(&mut resolved);
+    let gmail_plan = if read_labels {
+        Some(gmail::plan(&mut resolved)?)
+    } else {
+        None
+    };
 
     if common.dry_run {
         let existing_source = db::sources::find_source(&conn, &source_key)?;
@@ -359,6 +372,7 @@ pub fn run(common: CommonConfig, config: ImapImportConfig) -> Result<Summary, Er
             &mut client,
             &control_ctx,
             &resolved,
+            gmail_plan.as_ref(),
             logger,
         );
     }
@@ -386,6 +400,15 @@ pub fn run(common: CommonConfig, config: ImapImportConfig) -> Result<Summary, Er
         )?;
     }
 
+    let labels = match &gmail_plan {
+        Some(plan) => Some(gmail::LabelMap::new(
+            &resolved,
+            plan,
+            &db::imap_ids::mailbox_folders(&conn, source_id)?,
+        )?),
+        None => None,
+    };
+
     let opts = RunOpts {
         source_id,
         fetch_batch: config.fetch_batch.max(1),
@@ -409,6 +432,17 @@ pub fn run(common: CommonConfig, config: ImapImportConfig) -> Result<Summary, Er
     .map_err(|e| Error::Connection(format!("worker pool: {e}")))?;
 
     for (i, folder) in resolved.iter().enumerate() {
+        let mut folder_labels = None;
+        if let Some(plan) = &gmail_plan {
+            if !plan.reads(&folder.name) {
+                // What an earlier run with folder filters read here is in All Mail too.
+                wipe_folder_emails(&mut conn, source_id, &folder.name, &mut email_counts)?;
+                continue;
+            }
+            if folder.name == plan.all_mail {
+                folder_labels = labels.as_ref();
+            }
+        }
         if i > 0 {
             let _ = control_run_collect(&mut client, &control_ctx, "NOOP");
         }
@@ -418,6 +452,7 @@ pub fn run(common: CommonConfig, config: ImapImportConfig) -> Result<Summary, Er
             &control_ctx,
             &pool,
             folder,
+            folder_labels,
             opts,
             &mut email_counts,
         ) {
@@ -430,6 +465,15 @@ pub fn run(common: CommonConfig, config: ImapImportConfig) -> Result<Summary, Er
                 );
                 email_counts.failed += 1;
             }
+        }
+        for label in folder_labels.map_or_else(Vec::new, gmail::LabelMap::take_unknown) {
+            log_at(
+                logger,
+                LEVEL_DEFAULT,
+                &format!(
+                    "label {label:?} is not shown over IMAP; its messages are kept without it"
+                ),
+            );
         }
     }
 
@@ -669,12 +713,14 @@ fn delete_vanished_folders(
     Ok(())
 }
 
+#[allow(clippy::too_many_arguments)]
 fn reconcile_folder(
     conn: &mut Connection,
     client: &mut ImapClient,
     control_ctx: &ControlCtx,
     pool: &WorkerPool,
     folder: &ResolvedFolder,
+    labels: Option<&gmail::LabelMap>,
     opts: RunOpts,
     counts: &mut TypeCounts,
 ) -> Result<(), Error> {
@@ -794,6 +840,7 @@ fn reconcile_folder(
                 folder: folder.name.clone(),
                 uidvalidity,
                 uids: batch.to_vec(),
+                labels: labels.is_some(),
             });
         }
         let keepalive_interval = std::time::Duration::from_secs(45);
@@ -803,6 +850,7 @@ fn reconcile_folder(
             folder: folder.name.as_str(),
             uidvalidity,
             mailbox_local,
+            labels,
         };
         while chunks_done < n_batches {
             let event = loop {
@@ -849,6 +897,7 @@ fn reconcile_folder(
             &folder.name,
             uidvalidity,
             &diff.present,
+            labels,
             opts,
         )?;
     }
@@ -909,6 +958,26 @@ pub(super) struct FetchTarget<'a> {
     pub folder: &'a str,
     pub uidvalidity: u32,
     pub mailbox_local: i64,
+    /// Set when a message's labels, not the folder it was read from, say where it is filed.
+    pub labels: Option<&'a gmail::LabelMap>,
+}
+
+/// The mailboxes a message is filed in; adds the keywords its labels stand for.
+fn file_by_labels(
+    map: &gmail::LabelMap,
+    attrs: &fetch::FetchAttrs,
+    keywords: &mut Vec<String>,
+) -> Result<Vec<i64>, Error> {
+    let labels = attrs
+        .labels
+        .as_deref()
+        .ok_or_else(|| Error::Partial(format!("no {} for UID {:?}", gmail::LABELS, attrs.uid)))?;
+    gmail::add_keywords(labels, keywords);
+    Ok(map.mailbox_ids(labels))
+}
+
+fn mailbox_ids_json(ids: &[i64]) -> String {
+    Value::Array(ids.iter().copied().map(Value::from).collect()).to_string()
 }
 
 fn insert_single_message(
@@ -947,7 +1016,7 @@ fn insert_single_message(
             ),
         );
     }
-    let translation = translate_flags(&attrs.flags, include_deleted);
+    let mut translation = translate_flags(&attrs.flags, include_deleted);
     if translation.has_deleted_flag && !include_deleted {
         counts.skipped += 1;
         return Ok(());
@@ -960,7 +1029,10 @@ fn insert_single_message(
     };
     let blob_id = db::blobs::intern_blob(tx, body)?;
     let message_match = index_to_json(&email_index_from_blob(body));
-    let mailbox_ids = Value::Array(vec![Value::from(mailbox_local)]);
+    let mailbox_ids = match target.labels {
+        Some(map) => file_by_labels(map, attrs, &mut translation.keywords)?,
+        None => vec![mailbox_local],
+    };
     let keywords = Value::Array(
         translation
             .keywords
@@ -974,7 +1046,7 @@ fn insert_single_message(
         params![
             blob_id,
             received_at,
-            mailbox_ids.to_string(),
+            mailbox_ids_json(&mailbox_ids),
             keywords.to_string(),
             message_match,
         ],
@@ -986,6 +1058,7 @@ fn insert_single_message(
     Ok(())
 }
 
+#[allow(clippy::too_many_arguments)]
 fn refresh_present_flags(
     conn: &mut Connection,
     client: &mut ImapClient,
@@ -993,6 +1066,7 @@ fn refresh_present_flags(
     folder: &str,
     uidvalidity: u32,
     present: &[u32],
+    labels: Option<&gmail::LabelMap>,
     opts: RunOpts,
 ) -> Result<u64, Error> {
     let RunOpts {
@@ -1001,15 +1075,15 @@ fn refresh_present_flags(
         include_deleted,
         logger: _,
     } = opts;
+    let items: &[&str] = match labels {
+        Some(_) => &["UID", "FLAGS", gmail::LABELS],
+        None => &["UID", "FLAGS"],
+    };
     let mut updated: u64 = 0;
     let tx = conn.transaction()?;
     for batch in chunks(present, fetch_batch.max(1)) {
         let set = command::format_uid_set(batch, true);
-        let resp = control_run_collect(
-            client,
-            control_ctx,
-            &command::uid_fetch(&set, &["UID", "FLAGS"]),
-        )?;
+        let resp = control_run_collect(client, control_ctx, &command::uid_fetch(&set, items))?;
         for u in &resp.untagged {
             let Some(attrs) = fetch::extract(u) else {
                 continue;
@@ -1017,7 +1091,7 @@ fn refresh_present_flags(
             let Some(uid) = attrs.uid else {
                 continue;
             };
-            let translation = translate_flags(&attrs.flags, include_deleted);
+            let mut translation = translate_flags(&attrs.flags, include_deleted);
             if translation.has_deleted_flag && !include_deleted {
                 continue;
             }
@@ -1026,7 +1100,18 @@ fn refresh_present_flags(
             else {
                 continue;
             };
-            if keyword_set_differs(&existing, &translation.keywords) {
+            let refiled = match labels {
+                Some(map) => {
+                    let ids = file_by_labels(map, &attrs, &mut translation.keywords)?;
+                    tx.execute(
+                        "UPDATE emails SET mailbox_ids = ?1 WHERE id = ?2 AND mailbox_ids != ?1",
+                        params![mailbox_ids_json(&ids), local_id],
+                    )? > 0
+                }
+                None => false,
+            };
+            let reflagged = keyword_set_differs(&existing, &translation.keywords);
+            if reflagged {
                 let json = Value::Array(
                     translation
                         .keywords
@@ -1039,6 +1124,8 @@ fn refresh_present_flags(
                     "UPDATE emails SET keywords = ?1 WHERE id = ?2",
                     params![json.to_string(), local_id],
                 )?;
+            }
+            if refiled || reflagged {
                 updated += 1;
             }
         }
@@ -1079,6 +1166,7 @@ fn dry_run_summary(
     client: &mut ImapClient,
     control_ctx: &ControlCtx,
     folders: &[ResolvedFolder],
+    gmail_plan: Option<&gmail::Plan>,
     logger: Logger,
 ) -> Result<Summary, Error> {
     let mut mailbox = TypeCounts::default();
@@ -1115,6 +1203,9 @@ fn dry_run_summary(
     }
 
     for folder in folders {
+        if gmail_plan.is_some_and(|p| !p.reads(&folder.name)) {
+            continue;
+        }
         let wire = encode_mailbox_name_with(&folder.name, client.utf8_accept());
         let select_resp = match control_run_collect(client, control_ctx, &command::select(&wire)) {
             Ok(r) => r,

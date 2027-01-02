@@ -4,6 +4,7 @@
  * SPDX-License-Identifier: Apache-2.0 OR MIT
  */
 
+use super::gmail;
 use crate::imap::response::{Untagged, Value};
 
 #[derive(Debug, Default, Clone)]
@@ -13,6 +14,7 @@ pub struct FetchAttrs {
     pub internaldate: Option<String>,
     pub size: Option<u64>,
     pub body: Option<Vec<u8>>,
+    pub labels: Option<Vec<String>>,
 }
 
 pub fn extract(u: &Untagged) -> Option<FetchAttrs> {
@@ -46,6 +48,16 @@ pub fn extract(u: &Untagged) -> Option<FetchAttrs> {
             "RFC822.SIZE" => {
                 if let Some(n) = value.as_number() {
                     out.size = Some(n);
+                }
+            }
+            gmail::LABELS => {
+                if let Value::List(items) = value {
+                    out.labels = Some(
+                        items
+                            .iter()
+                            .filter_map(|v| v.as_str().map(str::to_owned))
+                            .collect(),
+                    );
                 }
             }
             n if n == "BODY[]" || n == "RFC822" => {
@@ -102,6 +114,21 @@ mod tests {
         assert_eq!(f.uid, Some(1));
         assert!(f.flags.is_empty());
         assert!(f.size.is_none());
+    }
+
+    #[test]
+    fn extracts_gmail_labels_as_sent() {
+        let f = parse_fetch(
+            "* 1 FETCH (X-GM-LABELS (\"\\\\Inbox\" 007 a:b,[c] \"Ööbik (1)\" {5}\r\nx \"y) Z) UID 7)\r\n"
+                .as_bytes(),
+        );
+        assert_eq!(
+            f.labels.as_deref().unwrap(),
+            ["\\Inbox", "007", "a:b,[c]", "Ööbik (1)", "x \"y)", "Z"]
+        );
+        assert_eq!(f.uid, Some(7));
+        let none = parse_fetch(b"* 1 FETCH (UID 7 X-GM-LABELS ())\r\n");
+        assert_eq!(none.labels, Some(Vec::new()));
     }
 
     #[test]
