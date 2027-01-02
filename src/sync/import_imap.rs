@@ -6,6 +6,7 @@
 
 pub mod fetch;
 pub mod folders;
+pub mod gmail;
 pub mod internaldate;
 pub mod keywords;
 pub mod messages;

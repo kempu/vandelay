@@ -166,6 +166,8 @@ vandelay import imap \
 
 Imports mail (and only mail) from any IMAP server. Folder selection is via `--include`/`--exclude` regexes (mutually exclusive with the exact-match `--folder`); `--exclude-special` drops by SPECIAL-USE role.
 
+A Gmail mailbox read without folder filters is read by label: each message is fetched once, from All Mail, Spam or Trash, and filed in every folder its labels name. Mail without a label goes to the archive folder; Starred and Important become keywords. All Mail must be shown in IMAP.
+
 #### CalDAV
 
 ```

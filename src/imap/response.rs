@@ -431,7 +431,11 @@ impl<'r, R: BufRead> Parser<'r, R> {
             }
             let name = self.read_fetch_item_name()?;
             self.skip_ws();
-            let val = self.parse_value()?;
+            let val = if name == "X-GM-LABELS" {
+                self.parse_labels()?
+            } else {
+                self.parse_value()?
+            };
             items.push((name, val));
         }
         self.expect(b')')?;
@@ -533,23 +537,26 @@ impl<'r, R: BufRead> Parser<'r, R> {
 
     fn parse_quoted(&mut self) -> Result<Value, ImapError> {
         self.expect(b'"')?;
-        let mut s = String::new();
+        // Collected as bytes: with UTF8=ACCEPT a quoted string is UTF-8.
+        let mut s = Vec::new();
         while let Some(b) = self.peek() {
             match b {
                 b'"' => {
                     self.bump();
-                    return Ok(Value::Str(s));
+                    return Ok(Value::Str(String::from_utf8(s).unwrap_or_else(|e| {
+                        e.into_bytes().into_iter().map(char::from).collect()
+                    })));
                 }
                 b'\\' => {
                     self.bump();
                     let next = self
                         .peek()
                         .ok_or_else(|| ImapError::Parse("trailing \\ in quoted".into()))?;
-                    s.push(next as char);
+                    s.push(next);
                     self.bump();
                 }
                 _ => {
-                    s.push(b as char);
+                    s.push(b);
                     self.bump();
                 }
             }
@@ -602,6 +609,33 @@ impl<'r, R: BufRead> Parser<'r, R> {
                 return Err(ImapError::Parse("unterminated list".into()));
             }
             items.push(self.parse_value()?);
+        }
+    }
+
+    /// Gmail's label list. A bare label is text up to the next space: `2024` is not a number.
+    fn parse_labels(&mut self) -> Result<Value, ImapError> {
+        self.expect(b'(')?;
+        let mut labels = Vec::new();
+        loop {
+            self.skip_ws();
+            match self.peek() {
+                Some(b')') => {
+                    self.bump();
+                    return Ok(Value::List(labels));
+                }
+                Some(b'"') => labels.push(self.parse_quoted()?),
+                Some(b'{') => labels.push(self.parse_literal()?),
+                Some(_) => {
+                    let start = self.pos;
+                    while !matches!(self.peek(), None | Some(b' ' | b')')) {
+                        self.bump();
+                    }
+                    labels.push(Value::Str(
+                        String::from_utf8_lossy(&self.buf[start..self.pos]).into_owned(),
+                    ));
+                }
+                None => return Err(ImapError::Parse("unterminated label list".into())),
+            }
         }
     }
 

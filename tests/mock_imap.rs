@@ -1752,3 +1752,179 @@ fn coordinator_authenticationfailed_yields_exit2_connection_error() {
     assert!(matches!(err, vandelay::error::Error::Connection(_)));
     assert_eq!(err.exit_code(), 2);
 }
+
+const GMAIL_CAPS: &str =
+    "IMAP4rev1 LIST-EXTENDED SPECIAL-USE X-GM-EXT-1 ENABLE UTF8=ACCEPT LITERAL+ AUTH=PLAIN";
+
+/// Gmail's folders, with "All Mail" holding `labels` by UID and every other folder empty.
+fn gmail_control_script(refresh: bool, labels: &'static [(u32, &'static str)]) -> Script {
+    Box::new(move |conn: &mut MockConn| -> std::io::Result<()> {
+        auth_preamble(conn, GMAIL_CAPS)?;
+        while let Ok((tag, cmd)) = conn.read_command() {
+            if cmd.starts_with("LIST") {
+                for folder in [
+                    "() \"/\" \"INBOX\"",
+                    "() \"/\" \"Sent\"",
+                    "() \"/\" \"Ööbik\"",
+                    "(\\Noselect) \"/\" \"[Gmail]\"",
+                    "(\\All) \"/\" \"[Gmail]/All Mail\"",
+                    "(\\Sent) \"/\" \"[Gmail]/Sent Mail\"",
+                    "(\\Important) \"/\" \"[Gmail]/Important\"",
+                    "(\\Junk) \"/\" \"[Gmail]/Spam\"",
+                    "(\\Flagged) \"/\" \"[Gmail]/Starred\"",
+                    "(\\Trash) \"/\" \"[Gmail]/Trash\"",
+                ] {
+                    conn.write_line(&format!("* LIST {folder}"))?;
+                }
+            } else if cmd.starts_with("SELECT") {
+                let all = cmd.contains("All Mail");
+                assert!(
+                    all || cmd.contains("Spam") || cmd.contains("Trash"),
+                    "only All Mail, Spam and Trash may be read, got {cmd}"
+                );
+                let n = if all { labels.len() as u32 } else { 0 };
+                write_select(conn, &tag, 7, n + 1, n)?;
+                let (tag, cmd) = conn.read_command()?;
+                assert_eq!(cmd, "UID SEARCH ALL");
+                let uids: Vec<String> = (1..=n).map(|u| format!(" {u}")).collect();
+                conn.write_line(&format!("* SEARCH{}", uids.concat()))?;
+                conn.write_line(&format!("{tag} OK"))?;
+                continue;
+            } else if cmd.starts_with("UID FETCH") {
+                assert!(refresh && cmd.ends_with("(UID FLAGS X-GM-LABELS)"), "{cmd}");
+                for (uid, l) in labels {
+                    conn.write_line(&format!(
+                        "* {uid} FETCH (X-GM-LABELS ({l}) UID {uid} FLAGS (\\Seen))"
+                    ))?;
+                }
+            }
+            conn.write_line(&format!("{tag} OK"))?;
+        }
+        Ok(())
+    })
+}
+
+fn gmail_worker_script(labels: &'static [(u32, &'static str)]) -> Script {
+    Box::new(move |conn: &mut MockConn| -> std::io::Result<()> {
+        auth_preamble(conn, GMAIL_CAPS)?;
+        let (tag, _) = conn.read_command()?;
+        write_select(conn, &tag, 7, labels.len() as u32 + 1, labels.len() as u32)?;
+        let (tag, cmd) = conn.read_command()?;
+        assert!(cmd.contains("X-GM-LABELS BODY.PEEK[]"), "{cmd}");
+        for (uid, l) in labels {
+            let body = format!("Message-ID: <{uid}@x>\r\nSubject: {uid}\r\n\r\nhi\r\n");
+            conn.write_raw(
+                format!(
+                    "* {uid} FETCH (X-GM-LABELS ({l}) UID {uid} FLAGS (\\Seen) INTERNALDATE \"12-May-2025 10:00:00 +0000\" RFC822.SIZE {0} BODY[] {{{0}}}\r\n{body})\r\n",
+                    body.len()
+                )
+                .as_bytes(),
+            )?;
+        }
+        conn.write_line(&format!("{tag} OK"))?;
+        drain_until_close(conn);
+        Ok(())
+    })
+}
+
+/// (subject's UID, mailboxes as role or name, keywords) for every archived message.
+fn gmail_filing(conn: &Connection) -> Vec<(String, String, String)> {
+    conn.prepare(
+        "SELECT json_extract(e.message_match, '$.m[0]'),
+                (SELECT group_concat(coalesce(m.role, m.name), '+') FROM
+                   (SELECT role, name FROM mailboxes WHERE id IN
+                      (SELECT value FROM json_each(e.mailbox_ids)) ORDER BY id) m),
+                e.keywords
+         FROM emails e ORDER BY e.id",
+    )
+    .unwrap()
+    .query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))
+    .unwrap()
+    .collect::<Result<_, _>>()
+    .unwrap()
+}
+
+fn email_counts(summary: &vandelay::sync::Summary) -> (u64, u64, u64, u64) {
+    let c = &summary
+        .per_type
+        .iter()
+        .find(|(k, _)| *k == "email")
+        .unwrap()
+        .1;
+    (c.created, c.updated, c.deleted, c.failed)
+}
+
+#[test]
+fn coordinator_reads_each_gmail_message_once_and_files_it_by_label() {
+    const FIRST: &[(u32, &str)] = &[
+        (1, "\"\\\\Inbox\" \"\\\\Important\" \"Ööbik\""),
+        (2, "\"\\\\Sent\""),
+        (3, ""),
+        (4, "Sent"),
+    ];
+    // Message 1 was archived in Gmail, and 3 went to the inbox.
+    const LATER: &[(u32, &str)] = &[
+        (1, "\"Ööbik\""),
+        (2, "\"\\\\Sent\""),
+        (3, "\"\\\\Inbox\""),
+        (4, "Sent"),
+    ];
+    let archive = tempfile("gmail");
+    let server = MockImap::start_scripts(vec![
+        gmail_control_script(false, FIRST),
+        gmail_worker_script(FIRST),
+        gmail_control_script(true, LATER),
+        gmail_control_script(true, LATER),
+    ]);
+    let run = || run_import(&server, "alex", archive.clone(), |_| {}).expect("import");
+
+    let summary = run();
+    assert_eq!(email_counts(&summary), (4, 0, 0, 0));
+    let conn = Connection::open(&archive).unwrap();
+    let filed =
+        |mailboxes: &[&str]| -> Vec<String> { mailboxes.iter().map(|s| (*s).to_owned()).collect() };
+    let rows = gmail_filing(&conn);
+    assert_eq!(
+        rows.iter().map(|r| r.1.clone()).collect::<Vec<_>>(),
+        filed(&["inbox+Ööbik", "sent", "archive", "Sent"]),
+        "{rows:?}"
+    );
+    assert!(rows[0].2.contains("$important") && !rows[1].2.contains("$important"));
+    assert_eq!(folder_role(&conn, "Archive"), Some("archive".to_owned()));
+    assert_eq!(
+        folder_role(&conn, "Sent"),
+        None,
+        "a label is not the sent folder"
+    );
+    assert_eq!(count(&conn, "mailboxes"), 7);
+    drop(conn);
+
+    assert_eq!(email_counts(&run()), (0, 2, 0, 0));
+    assert_eq!(
+        email_counts(&run()),
+        (0, 0, 0, 0),
+        "a settled mailbox changes nothing"
+    );
+    let conn = Connection::open(&archive).unwrap();
+    let rows = gmail_filing(&conn);
+    assert_eq!(
+        rows.iter().map(|r| r.1.clone()).collect::<Vec<_>>(),
+        filed(&["Ööbik", "sent", "inbox", "Sent"]),
+        "{rows:?}"
+    );
+    assert!(!rows[0].2.contains("$important"));
+}
+
+#[test]
+fn coordinator_gmail_refuses_a_mailbox_that_hides_all_mail() {
+    let server = MockImap::start(|conn: &mut MockConn| {
+        auth_preamble(conn, GMAIL_CAPS)?;
+        let (tag, _) = conn.read_command()?;
+        conn.write_line("* LIST () \"/\" \"INBOX\"")?;
+        conn.write_line(&format!("{tag} OK"))?;
+        drain_until_close(conn);
+        Ok(())
+    });
+    let err = run_import(&server, "alex", tempfile("gmailhidden"), |_| {}).unwrap_err();
+    assert!(err.to_string().contains("Show in IMAP"), "{err}");
+}
